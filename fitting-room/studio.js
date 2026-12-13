@@ -19,10 +19,10 @@ import {
   imageElementToBuffer,
   bufferToCanvas,
   bufferToPngDataUrl,
-} from "../src/imageProcessor.js?v=20261209a";
-import { classifyUploadedImage } from "../src/classifier.js?v=20261209a";
+} from "../src/imageProcessor.js?v=20261213a";
+import { classifyUploadedImage } from "../src/classifier.js?v=20261213a";
 import { drawBackgroundToCanvas } from "../src/backgrounds.js?v=20261202x";
-import { TryOnEngine } from "../src/tryOnEngine.js?v=20261209a";
+import { TryOnEngine } from "../src/tryOnEngine.js?v=20261213a";
 import {
   renderBatchPoseImages,
   triggerDownload,
@@ -34,7 +34,7 @@ import {
   checkLocalProxyStatus,
   parsePromptDirectives,
   renderBatchAiTryOn,
-} from "../src/aiTryOn.js?v=20261209a";
+} from "../src/aiTryOn.js?v=20261213a";
 
 const $ = (id) => document.getElementById(id);
 const STORAGE_KEY = "vto_saved_looks_v1";
@@ -67,15 +67,17 @@ const state = {
     cutoutAlpha: null,
   },
 
+  // Pixel-faithful defaults: the garment texture keeps the uploaded photo's exact colours.
+  // Contrast/crispness stay available as opt-in sliders.
   enhance: {
     removeBackground: true,
     removeInnerCutouts: false,
     autoCrop: true,
-    autoEnhance: true,
+    autoEnhance: false,
     bgTolerance: 30,
     brightness: 0,
     contrast: 0,
-    sharpen: 10,
+    sharpen: 0,
     topCropRatio: 0,
   },
 
@@ -162,7 +164,8 @@ function loadAiSessionPrefs() {
     if (!raw) return;
     const saved = JSON.parse(raw);
     if (saved.provider) state.ai.provider = saved.provider;
-    if (saved.model) state.ai.model = saved.model;
+    // gpt-image-1 was shut down by OpenAI on 2026-10-23; migrate saved sessions to its replacement.
+    if (saved.model) state.ai.model = saved.model === "gpt-image-1" ? "gpt-image-2.6-sunburst" : saved.model;
     if (saved.apiKey) state.ai.apiKey = saved.apiKey;
     if (saved.customEndpoint) state.ai.customEndpoint = saved.customEndpoint;
   } catch {}
@@ -316,6 +319,9 @@ function rebuildTextureAndSync(runClassify = false) {
       filename: state.filename,
       processedImage: result.processed,
       borderInfo: result.borderInfo,
+      // In Clothing Photo mode an edge-to-edge garment must still get its real cut
+      // (sleeve length, neckline, hem) instead of a generic long-sleeve fallback.
+      preferClothing: state.uploadMode === "clothing",
     });
     state.classification = cls;
 
@@ -460,7 +466,9 @@ function loadSourceImage(imgEl, filename) {
   try {
     const rw = imgEl.naturalWidth || imgEl.width || 768;
     const rh = imgEl.naturalHeight || imgEl.height || 1024;
-    const maxSide = 1024;
+    // Untouched original photo for the AI providers (no background removal / enhancement),
+    // kept at high resolution so prints, logos and fabric texture survive the transfer.
+    const maxSide = 1536;
     const s = Math.min(1, maxSide / Math.max(rw, rh));
     const rc = document.createElement("canvas");
     rc.width = Math.max(1, Math.round(rw * s));
@@ -469,7 +477,7 @@ function loadSourceImage(imgEl, filename) {
     rctx.fillStyle = "#ffffff";
     rctx.fillRect(0, 0, rc.width, rc.height);
     rctx.drawImage(imgEl, 0, 0, rc.width, rc.height);
-    state.rawDataUrl = rc.toDataURL("image/jpeg", 0.94);
+    state.rawDataUrl = rc.toDataURL("image/jpeg", 0.95);
   } catch {
     state.rawDataUrl = "";
   }
@@ -920,6 +928,15 @@ function renderOpaquePoseSnapshot(
   return comp.toDataURL("image/jpeg", 0.94);
 }
 
+/**
+ * Garment image sent to every AI provider. The original upload is the ground truth for
+ * colour, print and construction, so it is preferred over the heuristic cut-out (which can
+ * clip garment edges or leave halos). "Raw Garment Photo" off falls back to the cut-out.
+ */
+function aiGarmentSourceUrl() {
+  return state.ai.useRawGarment && state.rawDataUrl ? state.rawDataUrl : state.processedDataUrl;
+}
+
 function isAiProviderConfigured() {
   const p = state.ai.provider;
   const ps = state.ai.proxyStatus;
@@ -1000,8 +1017,7 @@ function renderAiBoard() {
   $("aiQuickHumanActions").hidden = !isIdmMode;
   $("aiBgSlotBox").hidden = isIdmMode;
 
-  const useRawForSlot = isIdmMode && state.ai.useRawGarment && state.rawDataUrl;
-  const gUrl = useRawForSlot ? state.rawDataUrl : state.processedDataUrl;
+  const gUrl = aiGarmentSourceUrl();
   const catLabel = CATEGORY_BY_ID[state.category]?.label || state.category;
   $("aiSlotGarmentLabel").textContent =
     state.uploadMode === "fabric" ? `Fabric → ${catLabel}` : `Garment (${catLabel})`;
@@ -1508,21 +1524,21 @@ function wireEvents() {
       removeBackground: state.uploadMode === "clothing",
       removeInnerCutouts: false,
       autoCrop: state.uploadMode === "clothing",
-      autoEnhance: true,
+      autoEnhance: false,
       bgTolerance: 30,
       brightness: 0,
       contrast: 0,
-      sharpen: 10,
+      sharpen: 0,
       topCropRatio: 0,
     });
     $("optRemoveBg").checked = state.enhance.removeBackground;
     $("optInnerCutouts").checked = false;
     $("optAutoCrop").checked = state.enhance.autoCrop;
-    $("optAutoEnhance").checked = true;
+    $("optAutoEnhance").checked = false;
     $("bgTolSlider").value = 30; $("bgTolVal").textContent = "30";
     $("brightSlider").value = 0; $("brightVal").textContent = "0";
     $("contrastSlider").value = 0; $("contrastVal").textContent = "0";
-    $("sharpenSlider").value = 10; $("sharpenVal").textContent = "10";
+    $("sharpenSlider").value = 0; $("sharpenVal").textContent = "0";
     $("topCropSlider").value = 0; $("topCropVal").textContent = "0%";
     rebuildTextureAndSync(false);
   });
@@ -1809,7 +1825,7 @@ function wireEvents() {
     const p = e.target.value;
     state.ai.provider = p;
     if (p === "gemini") state.ai.model = "gemini-2.5-flash-image";
-    if (p === "openai") state.ai.model = "gpt-image-1";
+    if (p === "openai") state.ai.model = "gpt-image-2.6-sunburst";
     if (p === "idm_vton") state.ai.model = "yisol/IDM-VTON";
     if (p === "idm_vton_replicate") state.ai.model = "cuuupid/idm-vton";
     $("aiModelIdInput").value = state.ai.model;
@@ -1906,10 +1922,7 @@ function wireEvents() {
       return;
     }
 
-    const garmentSourceUrl =
-      usesIdmVton && state.ai.useRawGarment && state.rawDataUrl
-        ? state.rawDataUrl
-        : state.processedDataUrl;
+    const garmentSourceUrl = aiGarmentSourceUrl();
     if (usesIdmVton && !garmentSourceUrl) {
       setAiAlert("IDM-VTON needs a clothing photo first — upload one or click a sample shirt in Step 1.", "error");
       return;

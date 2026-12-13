@@ -808,8 +808,13 @@ function attachGarmentProfile(result, { filename, processedImage }) {
 /**
  * Classifies an uploaded image into either "fabric" or one of the garment categories
  * using deterministic non-AI filename + silhouette rules.
+ *
+ * preferClothing: the user chose "Clothing Photo" mode. A garment photographed edge-to-edge
+ * (sleeves/hem touching the frame) looks like a fabric swatch to the border heuristic; in that
+ * case the silhouette is still analysed as clothing so sleeve length, neckline and hem are
+ * detected instead of falling back to a generic template. Fabric filename keywords still win.
  */
-export function classifyUploadedImage({ filename = "", processedImage, borderInfo }) {
+export function classifyUploadedImage({ filename = "", processedImage, borderInfo, preferClothing = false }) {
   const fnMatch = matchFilename(filename);
 
   // 1. Fabric detection
@@ -824,7 +829,8 @@ export function classifyUploadedImage({ filename = "", processedImage, borderInf
     };
   }
 
-  if (borderInfo?.likelyFabric && !fnMatch?.category) {
+  const edgeToEdgeGarment = Boolean(borderInfo?.likelyFabric && !fnMatch?.category && preferClothing);
+  if (borderInfo?.likelyFabric && !fnMatch?.category && !preferClothing) {
     return {
       uploadKind: "fabric",
       category: "tshirt",
@@ -836,7 +842,15 @@ export function classifyUploadedImage({ filename = "", processedImage, borderInf
   }
 
   const features = processedImage ? extractSilhouetteFeatures(processedImage) : null;
-  const finish = (res) => attachGarmentProfile(res, { filename, processedImage });
+  const finish = (res) => {
+    const out = attachGarmentProfile(res, { filename, processedImage });
+    if (!edgeToEdgeGarment) return out;
+    return {
+      ...out,
+      edgeToEdge: true,
+      reason: `Garment fills the photo edge-to-edge; analysed as clothing (Clothing Photo mode). ${out.reason}`,
+    };
+  };
 
   // 2. Explicit filename match
   if (fnMatch?.category) {

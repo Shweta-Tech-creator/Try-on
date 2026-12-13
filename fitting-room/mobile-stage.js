@@ -14,10 +14,10 @@ import {
   imageElementToBuffer,
   bufferToCanvas,
   bufferToPngDataUrl,
-} from "../src/imageProcessor.js?v=20261209a";
-import { classifyUploadedImage } from "../src/classifier.js?v=20261209a";
+} from "../src/imageProcessor.js?v=20261213a";
+import { classifyUploadedImage } from "../src/classifier.js?v=20261213a";
 import { drawBackgroundToCanvas } from "../src/backgrounds.js?v=20261202x";
-import { TryOnEngine } from "../src/tryOnEngine.js?v=20261209a";
+import { TryOnEngine } from "../src/tryOnEngine.js?v=20261213a";
 import { renderBatchPoseImages } from "../src/exporter.js?v=20261202x";
 
 const stageWrap = document.getElementById("stageWrap");
@@ -63,11 +63,11 @@ const mobileState = {
     removeBackground: true,
     removeInnerCutouts: false,
     autoCrop: true,
-    autoEnhance: true,
+    autoEnhance: false, // pixel-faithful: keep the uploaded photo's exact colours
     bgTolerance: 30,
     brightness: 0,
     contrast: 0,
-    sharpen: 10,
+    sharpen: 0,
     topCropRatio: 0,
   },
   cutOverride: {
@@ -212,6 +212,7 @@ function rebuildTextures(runClassify = false) {
       filename: mobileState.filename,
       processedImage: res.processed,
       borderInfo: res.borderInfo,
+      preferClothing: mobileState.uploadMode === "clothing",
     });
     mobileState.classification = cls;
     if (mobileState.uploadMode === "clothing") {

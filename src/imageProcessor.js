@@ -694,6 +694,200 @@ export function extractDominantColor(img) {
 }
 
 /**
+ * Finds the 2D repeat lattice of a periodic print (checks, stripes, dots, geometric/hexagonal
+ * prints) inside a clean chest/flank window of the front panel, using normalized luminance
+ * autocorrelation over all shifts. Two shortest non-collinear correlation peaks give the lattice
+ * vectors a and b, so oblique lattices (hexagons, bricks, half-drop repeats) and slightly rotated
+ * flat-lay photos are handled — the back, sleeves and collar can then be tiled with the exact
+ * print instead of mirror-stitched strips.
+ *
+ * Returns { ox, oy, ax, ay, bx, by, score } (cell origin + lattice vectors, in pixels) or null
+ * when the window is not convincingly periodic (solid fabric, random prints, heavy wrinkles).
+ */
+export function findPeriodicPatternTile(rgba, width, height, options = {}) {
+  const rx0 = Math.max(0, Math.round(width * (options.x0Frac ?? 0.08)));
+  const rx1 = Math.min(width, Math.round(width * (options.x1Frac ?? 0.44)));
+  const ry0 = Math.max(0, Math.round(height * (options.y0Frac ?? 0.2)));
+  const ry1 = Math.min(height, Math.round(height * (options.y1Frac ?? 0.66)));
+  const rw = rx1 - rx0;
+  const rh = ry1 - ry0;
+  const minPeriod = Math.max(4, options.minPeriod ?? 5);
+  if (rw < minPeriod * 3 || rh < minPeriod * 3) return null;
+
+  const raw = new Float32Array(rw * rh);
+  for (let y = 0; y < rh; y++) {
+    for (let x = 0; x < rw; x++) {
+      const p = ((ry0 + y) * width + rx0 + x) * 4;
+      raw[y * rw + x] = 0.2126 * rgba[p] + 0.7152 * rgba[p + 1] + 0.0722 * rgba[p + 2];
+    }
+  }
+  // Light separable box blur: real flat-lay prints are slightly wavy, and 1-3px print lines
+  // would otherwise lose all correlation from sub-pixel misalignment.
+  const R = Math.max(1, Math.round(Math.min(rw, rh) / 45));
+  const tmp = new Float32Array(raw.length);
+  const lum = new Float32Array(raw.length);
+  for (let y = 0; y < rh; y++) {
+    for (let x = 0; x < rw; x++) {
+      let s = 0, n = 0;
+      for (let k = -R; k <= R; k++) {
+        const xx = x + k;
+        if (xx >= 0 && xx < rw) { s += raw[y * rw + xx]; n++; }
+      }
+      tmp[y * rw + x] = s / n;
+    }
+  }
+  let mean = 0;
+  for (let y = 0; y < rh; y++) {
+    for (let x = 0; x < rw; x++) {
+      let s = 0, n = 0;
+      for (let k = -R; k <= R; k++) {
+        const yy = y + k;
+        if (yy >= 0 && yy < rh) { s += tmp[yy * rw + x]; n++; }
+      }
+      lum[y * rw + x] = s / n;
+      mean += s / n;
+    }
+  }
+  mean /= lum.length;
+  let variance = 0;
+  for (let i = 0; i < lum.length; i++) {
+    lum[i] -= mean;
+    variance += lum[i] * lum[i];
+  }
+  variance /= lum.length;
+  if (variance < 16) return null; // effectively solid fabric
+
+  // Normalized correlation of rect [x0,x0+w)x[y0,y0+h) with its copy shifted by (dx, dy)
+  const corrRect = (x0, y0, w, h, dx, dy, step = 1) => {
+    let sab = 0, saa = 0, sbb = 0, sa = 0, sb = 0, n = 0;
+    const ya = Math.max(y0, -dy), yb = Math.min(y0 + h, rh - dy);
+    const xa = Math.max(x0, -dx), xb = Math.min(x0 + w, rw - dx);
+    for (let y = ya; y < yb; y += step) {
+      const r1 = y * rw, r2 = (y + dy) * rw + dx;
+      for (let x = xa; x < xb; x += step) {
+        const a = lum[r1 + x];
+        const c = lum[r2 + x];
+        sab += a * c; saa += a * a; sbb += c * c; sa += a; sb += c; n++;
+      }
+    }
+    if (n < 24) return -1;
+    const cov = sab / n - (sa / n) * (sb / n);
+    const va = saa / n - (sa / n) ** 2;
+    const vb = sbb / n - (sb / n) ** 2;
+    return va > 1e-6 && vb > 1e-6 ? cov / Math.sqrt(va * vb) : 0;
+  };
+
+  const minRepeat = Math.max(minPeriod, 4 * R + 2);
+
+  // Autocorrelation over the half-plane of shifts (dy >= 0); coarse stride keeps it fast.
+  const maxDx = Math.floor(rw * 0.5);
+  const maxDy = Math.floor(rh * 0.5);
+  const gw = 2 * maxDx + 1;
+  const ac = new Float32Array(gw * (maxDy + 1)).fill(-1);
+  // The blurred signal tolerates sparse sampling; keeps the full shift search ~100ms.
+  const step = rw * rh > 40000 ? 4 : rw * rh > 12000 ? 3 : rw * rh > 5000 ? 2 : 1;
+  for (let dy = 0; dy <= maxDy; dy++) {
+    for (let dx = -maxDx; dx <= maxDx; dx++) {
+      if (dy === 0 && dx <= 0) continue;
+      ac[dy * gw + dx + maxDx] = corrRect(0, 0, rw, rh, dx, dy, step);
+    }
+  }
+  const acAt = (dx, dy) => {
+    if (dy < 0) { dx = -dx; dy = -dy; }
+    if (dy === 0 && dx < 0) dx = -dx;
+    if (dx === 0 && dy === 0) return 1;
+    if (Math.abs(dx) > maxDx || dy > maxDy) return -1;
+    return ac[dy * gw + dx + maxDx];
+  };
+
+  // Prominent local maxima: a genuine repeat must sit well above the correlation half-way
+  // back towards the origin (rules out the blur's near-zero-shift plateau).
+  const peaks = [];
+  for (let dy = 0; dy <= maxDy; dy++) {
+    for (let dx = -maxDx; dx <= maxDx; dx++) {
+      if (dy === 0 && dx <= 0) continue; // half-plane only: (-dx,-dy) is the same repeat
+      // Repeats shorter than a few blur radii "match" in any smooth or blurred-noise image
+      if (dx * dx + dy * dy < minRepeat * minRepeat) continue;
+      const v = acAt(dx, dy);
+      if (v < 0.2) continue;
+      let isMax = true;
+      for (let ny = -1; ny <= 1 && isMax; ny++) {
+        for (let nx = -1; nx <= 1; nx++) {
+          if ((nx || ny) && acAt(dx + nx, dy + ny) > v) { isMax = false; break; }
+        }
+      }
+      if (!isMax) continue;
+      const half = acAt(Math.round(dx / 2), Math.round(dy / 2));
+      if (v - half < 0.12) continue;
+      peaks.push({ dx, dy, v, len: Math.hypot(dx, dy) });
+    }
+  }
+  if (peaks.length < 2) return null;
+  peaks.sort((p, q) => p.len - q.len);
+
+  // Score each candidate lattice by how well tiling its single cell reproduces the whole sample
+  // window (correlation between the real print and the tiled reconstruction). Half-periods
+  // that only match locally because of a print's line symmetry reconstruct poorly and lose.
+  let best = null;
+  const limit = Math.min(peaks.length, 8);
+  for (let i = 0; i < limit; i++) {
+    for (let j = i + 1; j < limit; j++) {
+      const a = peaks[i], b = peaks[j];
+      const cross = a.dx * b.dy - a.dy * b.dx;
+      if (Math.abs(cross) < 0.35 * a.len * b.len) continue; // (nearly) collinear
+      const minX = Math.min(0, a.dx, b.dx, a.dx + b.dx), maxX = Math.max(0, a.dx, b.dx, a.dx + b.dx);
+      const minY = Math.min(0, a.dy, b.dy, a.dy + b.dy), maxY = Math.max(0, a.dy, b.dy, a.dy + b.dy);
+      const cellW = maxX - minX, cellH = maxY - minY;
+      if (cellW > rw - 2 || cellH > rh - 2) continue;
+      const lox = Math.floor((rw - cellW) / 2) - minX;
+      const loy = Math.floor((rh - cellH) / 2) - minY;
+      const cand = { ox: lox, oy: loy, ax: a.dx, ay: a.dy, bx: b.dx, by: b.dy };
+      let sab = 0, saa = 0, sbb = 0, sa = 0, sb = 0, n = 0;
+      for (let y = 0; y < rh; y += 2) {
+        for (let x = 0; x < rw; x += 2) {
+          const [sx, sy] = latticeSourcePixel(cand, x, y);
+          if (sx < 0 || sy < 0 || sx >= rw || sy >= rh) continue;
+          // Pixels inside the source cell map onto themselves: they prove nothing
+          if (Math.abs(sx - x) + Math.abs(sy - y) < minRepeat) continue;
+          const va = lum[y * rw + x];
+          const vb = lum[sy * rw + sx];
+          sab += va * vb; saa += va * va; sbb += vb * vb; sa += va; sb += vb; n++;
+        }
+      }
+      if (n < 32) continue;
+      const cov = sab / n - (sa / n) * (sb / n);
+      const vA = saa / n - (sa / n) ** 2;
+      const vB = sbb / n - (sb / n) ** 2;
+      const score = vA > 1e-6 && vB > 1e-6 ? cov / Math.sqrt(vA * vB) : 0;
+      if (!best || score > best.score) {
+        best = { ox: rx0 + lox, oy: ry0 + loy, ax: a.dx, ay: a.dy, bx: b.dx, by: b.dy, score };
+      }
+    }
+  }
+  // Random blob/noise prints peak around 0.5; genuine flat-lay repeats score 0.65+
+  if (!best || best.score < (options.minScore ?? 0.55)) return null;
+  return best;
+}
+
+/**
+ * Maps any atlas pixel into the lattice cell found by findPeriodicPatternTile, phase-locked to
+ * the front panel (the pixel keeps its position modulo the lattice), and returns the source
+ * pixel coordinates to copy from.
+ */
+export function latticeSourcePixel(tile, x, y) {
+  const { ox, oy, ax, ay, bx, by } = tile;
+  const det = ax * by - ay * bx;
+  const dx = x - ox, dy = y - oy;
+  const s = (dx * by - dy * bx) / det;
+  const t = (ax * dy - ay * dx) / det;
+  const fs = Math.floor(s), ft = Math.floor(t);
+  return [
+    Math.round(x - fs * ax - ft * bx),
+    Math.round(y - fs * ay - ft * by),
+  ];
+}
+
+/**
  * Builds a clean front-plus-back garment texture atlas from a processed transparent garment PNG.
  * When mappingStyle === "smart", aligns the front half row-by-row to the garment's clean
  * torso span (skipping narrow top hanger hooks/bars and wall triangles outside sloped shoulders),
@@ -1555,6 +1749,8 @@ export function buildGarmentAtlasPixels(img, options = {}) {
       }
     }
   }
+  // Exact print repeat (if the pattern is periodic) for seamless back/sleeve/collar tiling
+  const periodTile = patternPatch && !mirrorBack ? findPeriodicPatternTile(smartFront, width, height) : null;
 
   // Synthesize seamless high-pass cotton knit grain tile from the cleanest upper-chest / flank region
   // so back, sleeves, and crewneck collar inherit authentic photographed fabric color & micro-grain
@@ -1876,6 +2072,19 @@ export function buildGarmentAtlasPixels(img, options = {}) {
         out[bDst] = clampByte(Math.round(smartFront[sSrc] * seamShade));
         out[bDst + 1] = clampByte(Math.round(smartFront[sSrc + 1] * seamShade));
         out[bDst + 2] = clampByte(Math.round(smartFront[sSrc + 2] * seamShade));
+        out[bDst + 3] = backA;
+      } else if (periodTile) {
+        // Tile the exact print lattice, phase-locked to the front panel (same position modulo
+        // the lattice), so checks, stripes and geometric prints continue seamlessly round the body.
+        const [lsx, lsy] = latticeSourcePixel(periodTile, x, y);
+        const sx = Math.min(width - 1, Math.max(0, lsx));
+        const sy = Math.min(height - 1, Math.max(0, lsy));
+        const tSrc = (sy * width + sx) * 4;
+        const uEdge = Math.abs(u - 0.5) * 2.0;
+        const seamShade = hemFade * (1.0 - 0.020 * uEdge * uEdge);
+        out[bDst] = clampByte(Math.round(smartFront[tSrc] * seamShade));
+        out[bDst + 1] = clampByte(Math.round(smartFront[tSrc + 1] * seamShade));
+        out[bDst + 2] = clampByte(Math.round(smartFront[tSrc + 2] * seamShade));
         out[bDst + 3] = backA;
       } else if (patternPatch) {
         // Synthesize patterned/striped back cleanly from outer flank bands on the SAME row y

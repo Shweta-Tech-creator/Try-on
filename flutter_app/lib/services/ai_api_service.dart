@@ -126,7 +126,7 @@ class AiApiService {
     if (provider == 'openai' && cleanKey.isNotEmpty) {
       return _callOpenAiDirect(
         apiKey: cleanKey,
-        model: model.isNotEmpty ? model : 'gpt-image-1',
+        model: model.isNotEmpty ? model : 'gpt-image-2.6-sunburst',
         prompt: prompt,
         size: size,
         garmentImageDataUrl: garmentImageDataUrl,

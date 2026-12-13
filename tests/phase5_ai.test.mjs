@@ -117,9 +117,74 @@ test("callOpenAiImageApi posts FormData when reference images are supplied and e
 
   assert.equal(capturedUrl, "https://api.openai.com/v1/images/edits");
   assert.ok(capturedForm instanceof FormData);
-  assert.equal(capturedForm.get("model"), "gpt-image-1");
+  // gpt-image-1 was shut down on 2026-10-23; the default must be a live model.
+  assert.equal(capturedForm.get("model"), "gpt-image-2.6-sunburst");
+  // GPT Image 2.x docs say to omit input_fidelity on edits.
+  assert.equal(capturedForm.get("input_fidelity"), null);
   assert.equal(capturedForm.getAll("image[]").length, 2);
   assert.equal(out.dataUrl, TINY_PNG_URL);
+});
+
+test("buildAiPrompt puts the user's prompt first and demotes studio defaults below it", () => {
+  const userPrompt = "a tall man walking on a beach at sunset, wearing white linen shorts";
+  const prompt = buildAiPrompt({
+    uploadKind: "clothing",
+    category: "shirt",
+    hasGarmentImage: true,
+    modelDesc: "editorial fashion model, natural pose and realistic skin texture",
+    backgroundId: "white_studio",
+    styleDesc: "crisp 85mm studio fashion photography",
+    userPrompt,
+    poseId: "front_standing",
+  });
+  const lines = prompt.split("\n");
+  const idx = (re) => lines.findIndex((l) => re.test(l));
+
+  const userIdx = idx(/^USER REQUEST \(highest priority/);
+  const garmentIdx = idx(/^GARMENT FIDELITY:/);
+  const defaultsIdx = idx(/^DEFAULTS — apply each line below only where the USER REQUEST does not already specify it:/);
+  const modelIdx = idx(/^MODEL:/);
+  const bgIdx = idx(/^BACKGROUND & LIGHTING:/);
+  const poseIdx = idx(/^POSTURE:/);
+
+  assert.ok(userIdx === 1, `USER REQUEST should be the 2nd line, got ${userIdx}`);
+  assert.ok(lines[userIdx].includes(userPrompt));
+  assert.ok(garmentIdx > userIdx);
+  // Every studio default sits under the DEFAULTS header so it cannot contradict the user
+  assert.ok(defaultsIdx > garmentIdx);
+  for (const [name, i] of [["MODEL", modelIdx], ["BACKGROUND", bgIdx], ["POSTURE", poseIdx]]) {
+    assert.ok(i > defaultsIdx, `${name} default must come after the DEFAULTS header`);
+  }
+  assert.doesNotMatch(prompt, /ADDITIONAL USER DIRECTION/);
+  assert.doesNotMatch(prompt, /studio photography quality/);
+
+  // Garment must be reproduced 1:1 unless the user explicitly asks to change it
+  assert.match(prompt, /exact Shirt shown in the uploaded Garment Reference/);
+  assert.match(prompt, /Unless the USER REQUEST explicitly asks to change the garment itself, reproduce it 1:1/);
+  assert.match(prompt, /no hue, saturation or brightness shift/);
+  assert.match(prompt, /logo and text with the same placement, scale, orientation and spelling/);
+  assert.match(prompt, /transfer only the garment itself/);
+});
+
+test("buildAiPrompt without a user prompt has no USER REQUEST or DEFAULTS header", () => {
+  const prompt = buildAiPrompt({ uploadKind: "clothing", category: "tshirt", hasGarmentImage: true });
+  assert.doesNotMatch(prompt, /USER REQUEST/);
+  assert.doesNotMatch(prompt, /^DEFAULTS/m);
+  assert.match(prompt, /^GARMENT FIDELITY: Dress the model in the exact T-shirt.* Reproduce it 1:1/m);
+  assert.match(prompt, /^MODEL: /m);
+  assert.match(prompt, /^POSTURE: /m);
+});
+
+test("multi-pose custom prompt still swaps the POSTURE line of a user-prompted build", () => {
+  const built = buildAiPrompt({
+    category: "hoodie",
+    userPrompt: "woman in a snowy park",
+    poseId: "front_standing",
+  });
+  const swapped = applyCustomPromptForPose(built, { id: "walking", name: "Walking Pose" }, 3);
+  assert.match(swapped, /^POSTURE: dynamic full-body fashion runway walking posture/m);
+  assert.doesNotMatch(swapped, /front-facing standing studio posture/);
+  assert.match(swapped, /^USER REQUEST .*woman in a snowy park/m);
 });
 
 test("renderBatchAiTryOn generates multiple pose outputs compatible with ZIP packaging", async () => {
@@ -212,6 +277,17 @@ mime, b64 = server.split_data_url("data:image/png;base64,QUJD")
 assert mime == "image/png" and b64 == "QUJD"
 boundary, mp = server.encode_multipart({"model": "gpt-image-1"}, [("image", "a.png", "image/png", b"PNG")])
 assert boundary.encode() in mp and b"gpt-image-1" in mp
+
+# Proxy sends the browser's default Gemini ID even when the server routes to OpenAI
+import os
+os.environ.pop("OPENAI_IMAGE_MODEL", None)
+os.environ.pop("GEMINI_IMAGE_MODEL", None)
+oa = ("gpt-image", "chatgpt-image", "dall-e")
+assert server.pick_model({"model": "gemini-2.5-flash-image"}, oa, "OPENAI_IMAGE_MODEL", "gpt-image-2.6-sunburst") == "gpt-image-2.6-sunburst"
+assert server.pick_model({"model": "gpt-image-2.6-flare"}, oa, "OPENAI_IMAGE_MODEL", "gpt-image-2.6-sunburst") == "gpt-image-2.6-flare"
+assert server.pick_model({}, oa, "OPENAI_IMAGE_MODEL", "gpt-image-2.6-sunburst") == "gpt-image-2.6-sunburst"
+assert server.pick_model({"model": "gpt-image-2.6-flare"}, ("gemini",), "GEMINI_IMAGE_MODEL", "gemini-2.5-flash-image") == "gemini-2.5-flash-image"
+assert server.pick_model({"model": "gemini-3-pro-image"}, ("gemini",), "GEMINI_IMAGE_MODEL", "gemini-2.5-flash-image") == "gemini-3-pro-image"
 print("OK")
 `,
     ],

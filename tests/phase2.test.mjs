@@ -13,6 +13,7 @@ import {
   buildGarmentAtlasPixels,
   buildGarmentReliefMaps,
   extractDominantColor,
+  findPeriodicPatternTile,
 } from "../src/imageProcessor.js";
 import { classifyUploadedImage } from "../src/classifier.js";
 
@@ -505,4 +506,104 @@ test("Phase 2 detects flush hanging long-sleeve button-down shirts with wood han
   const shoulderTopIdx = (Math.floor(sAtlas.height * 0.04) * sAtlas.width + Math.floor(sRes.processed.width * 0.45)) * 4;
   assert.ok(sAtlas.data[chestSideIdx] >= 100 && sAtlas.data[chestSideIdx + 2] >= 170, `Hanging sleeve dark shadow smeared onto front chest edges: rgb(${sAtlas.data[chestSideIdx]},${sAtlas.data[chestSideIdx + 1]},${sAtlas.data[chestSideIdx + 2]})`);
   assert.ok(sAtlas.data[shoulderTopIdx + 2] >= 150 && sAtlas.data[shoulderTopIdx] < 160, `Wooden hanger or beige wall leaked onto collar/shoulder top: rgb(${sAtlas.data[shoulderTopIdx]},${sAtlas.data[shoulderTopIdx + 1]},${sAtlas.data[shoulderTopIdx + 2]})`);
+});
+
+// Half-drop dot lattice a=(24,0), b=(12,20): an oblique repeat like hexagon/brick prints
+function halfDropLum(x, y) {
+  const j = Math.round(y / 20);
+  const yy = y - j * 20;
+  const xs = x - j * 12;
+  const xx = xs - Math.round(xs / 24) * 24;
+  const d2 = xx * xx + yy * yy;
+  return d2 < 36 ? 1 : d2 < 64 ? 0.5 : 0;
+}
+function paintHalfDrop(img, x0, y0, x1, y1) {
+  for (let y = y0; y < y1; y++) {
+    for (let x = x0; x < x1; x++) {
+      const p = (y * img.width + x) * 4;
+      const t = halfDropLum(x, y);
+      img.data[p] = 30 + t * 170;
+      img.data[p + 1] = 45 + t * 170;
+      img.data[p + 2] = 90 + t * 150;
+      img.data[p + 3] = 255;
+    }
+  }
+}
+
+test("Clothing Photo mode keeps the real cut of a garment photographed edge-to-edge", () => {
+  // Short-sleeve printed tee whose sleeves and hem touch the frame: border heuristic says "fabric"
+  const tee = makeCanvas(240, 240, [240, 240, 236, 255]);
+  paintHalfDrop(tee, 60, 24, 180, 240);
+  paintHalfDrop(tee, 0, 24, 240, 92);
+  const res = processImageBuffer(tee, { mode: "clothing", removeBackground: true, autoCrop: true, autoEnhance: false, sharpen: 0 });
+  assert.equal(res.borderInfo.likelyFabric, true);
+
+  const auto = classifyUploadedImage({ filename: "upload.jpg", processedImage: res.processed, borderInfo: res.borderInfo });
+  assert.equal(auto.uploadKind, "fabric", "without the hint the border heuristic still flags fabric");
+
+  const cls = classifyUploadedImage({ filename: "upload.jpg", processedImage: res.processed, borderInfo: res.borderInfo, preferClothing: true });
+  assert.equal(cls.uploadKind, "clothing");
+  assert.equal(cls.category, "tshirt");
+  assert.equal(cls.profile.sleeveStyle, "short", "sleeve length must come from the silhouette, not a long-sleeve fallback");
+  assert.equal(cls.edgeToEdge, true);
+
+  // Fabric filename keywords still win over the Clothing Photo hint
+  const kw = classifyUploadedImage({ filename: "plaid_fabric_swatch.jpg", processedImage: res.processed, borderInfo: res.borderInfo, preferClothing: true });
+  assert.equal(kw.uploadKind, "fabric");
+});
+
+test("findPeriodicPatternTile recovers an oblique (half-drop) print lattice", () => {
+  const img = makeCanvas(300, 300, [0, 0, 0, 255]);
+  paintHalfDrop(img, 0, 0, 300, 300);
+  const tile = findPeriodicPatternTile(img.data, 300, 300);
+  assert.ok(tile, "periodic print should be detected");
+  assert.ok(tile.score > 0.9, `score ${tile.score}`);
+  // Both vectors must be members of the true lattice {i*(24,0) + j*(12,20)} and span a cell
+  const inLattice = (dx, dy) => {
+    const j = dy / 20;
+    const i = (dx - j * 12) / 24;
+    return Math.abs(j - Math.round(j)) < 0.08 && Math.abs(i - Math.round(i)) < 0.08;
+  };
+  assert.ok(inLattice(tile.ax, tile.ay), `a=(${tile.ax},${tile.ay})`);
+  assert.ok(inLattice(tile.bx, tile.by), `b=(${tile.bx},${tile.by})`);
+  assert.ok(Math.abs(tile.ax * tile.by - tile.ay * tile.bx) >= 480 - 1);
+
+  // Solid / random fabric must not be mistaken for a repeat
+  const solid = makeCanvas(200, 200, [70, 80, 120, 255]);
+  assert.equal(findPeriodicPatternTile(solid.data, 200, 200), null);
+  const noise = makeCanvas(200, 200, [0, 0, 0, 255]);
+  let seed = 7; // mulberry32: an LCG's lattice structure would itself create a repeat
+  const rnd = () => {
+    seed = (seed + 0x6d2b79f5) | 0;
+    let t = Math.imul(seed ^ (seed >>> 15), 1 | seed);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+  for (let i = 0; i < 200 * 200; i++) {
+    const v = 40 + Math.floor(rnd() * 160);
+    noise.data.set([v, v, v, 255], i * 4);
+  }
+  assert.equal(findPeriodicPatternTile(noise.data, 200, 200), null);
+});
+
+test("Smart atlas continues a periodic print onto the back instead of mirror-stitched strips", () => {
+  const tee = makeCanvas(260, 300, [250, 250, 250, 255]);
+  paintHalfDrop(tee, 70, 30, 190, 285);
+  paintHalfDrop(tee, 20, 30, 240, 100);
+  const res = processImageBuffer(tee, { mode: "clothing", removeBackground: true, autoCrop: true, autoEnhance: false, sharpen: 0 });
+  const atlas = buildGarmentAtlasPixels(res.processed, { dominantColor: res.dominantColor, mappingStyle: "smart", category: "tshirt" });
+  const W = atlas.width;
+  const w = W / 2;
+  const h = atlas.height;
+  // Phase-locked tiling: the back at (x, y) shows the same print as the front at (x, y)
+  let diff = 0;
+  let n = 0;
+  for (let y = Math.round(h * 0.3); y < Math.round(h * 0.7); y++) {
+    for (let x = Math.round(w * 0.15); x < Math.round(w * 0.85); x++) {
+      diff += Math.abs(atlas.data[(y * W + x) * 4] - atlas.data[(y * W + w + x) * 4]);
+      n++;
+    }
+  }
+  // Previous mirror-strip synthesis measured ~46 here
+  assert.ok(diff / n < 15, `back print diverges from front: mean abs diff ${(diff / n).toFixed(1)}`);
 });

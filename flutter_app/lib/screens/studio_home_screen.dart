@@ -213,9 +213,11 @@ class _StudioHomeScreenState extends State<StudioHomeScreen> {
   }
 
   Future<void> _generateAiShots() async {
-    final garmentDataUrl = _state.processedDataUrl.isNotEmpty
-        ? _state.processedDataUrl
-        : _state.originalDataUrl;
+    // Send the untouched original photo (already capped at 1400x1600 by the picker):
+    // it is the ground truth for colour, print and construction, unlike the cut-out.
+    final garmentDataUrl = _state.originalDataUrl.isNotEmpty
+        ? _state.originalDataUrl
+        : _state.processedDataUrl;
     final hasCustomPrompt = _state.aiPrompt.trim().isNotEmpty;
 
     if (garmentDataUrl.isEmpty && !hasCustomPrompt) {

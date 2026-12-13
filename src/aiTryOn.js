@@ -3,7 +3,7 @@
  * Supports:
  *  - Local Server Proxy (/api/ai-tryon via server.py)
  *  - Google Gemini Image Generation / Editing REST API
- *  - OpenAI Image Edits / Generations REST API (gpt-image-1)
+ *  - OpenAI Image Edits / Generations REST API (gpt-image-2.6-sunburst; gpt-image-1 was shut down on 2026-10-23)
  *  - Custom user-hosted REST endpoint
  */
 import { CATEGORY_BY_ID, BACKGROUND_BY_ID } from "./catalog.js?v=20261209a";
@@ -13,7 +13,7 @@ export const AI_PROVIDERS = [
   { id: "idm_vton", name: "IDM-VTON (Hugging Face Space)", needsClientKey: false, defaultModel: "yisol/IDM-VTON" },
   { id: "idm_vton_replicate", name: "IDM-VTON (Replicate cuuupid/idm-vton)", needsClientKey: false, defaultModel: "cuuupid/idm-vton" },
   { id: "gemini", name: "Google Gemini Image API", needsClientKey: true, defaultModel: "gemini-2.5-flash-image" },
-  { id: "openai", name: "OpenAI Image Edits API", needsClientKey: true, defaultModel: "gpt-image-1" },
+  { id: "openai", name: "OpenAI Image Edits API", needsClientKey: true, defaultModel: "gpt-image-2.6-sunburst" },
   { id: "custom", name: "Custom AI Endpoint (URL)", needsClientKey: false },
 ];
 
@@ -192,6 +192,14 @@ export function dataUrlToBlob(dataUrl) {
 /**
  * Builds an explicit, realistic virtual try-on prompt combining garment/fabric semantics,
  * optional uploaded model & background references, user styling text, and target posture.
+ *
+ * Priority order (what the image model is told):
+ *  1. The user's own prompt — placed first and declared as overriding every default.
+ *  2. Garment fidelity — the uploaded garment must be reproduced 1:1 unless the user
+ *     explicitly asks to change the garment itself.
+ *  3. Hard references (uploaded person photo, background photo, pose guide).
+ *  4. Studio defaults (model look, backdrop, posture, camera) — only used where the
+ *     user's prompt is silent, so they never contradict it.
  */
 export function buildAiPrompt({
   uploadKind = "clothing",
@@ -215,53 +223,68 @@ export function buildAiPrompt({
     ? customPoseText.trim()
     : AI_POSE_INSTRUCTIONS[poseId] || poseName;
 
+  const userText = (userPrompt || "").trim();
+  const hasUserText = Boolean(userText);
+  // The user may deliberately ask for a garment change ("make it red"); otherwise it is copied 1:1.
+  const reproduce = hasUserText
+    ? "Unless the USER REQUEST explicitly asks to change the garment itself, reproduce"
+    : "Reproduce";
+
   const lines = [
-    "Create a photorealistic, high-resolution fashion e-commerce product photograph.",
+    "Create a photorealistic, high-resolution fashion photograph of a real person wearing the garment from the reference image.",
   ];
+
+  if (hasUserText) {
+    lines.push(
+      `USER REQUEST (highest priority — follow it exactly; it overrides every default listed further below): ${userText}`
+    );
+  }
 
   if (hasGarmentImage) {
     if (uploadKind === "fabric") {
       lines.push(
-        `GARMENT & FABRIC: Tailor a realistic ${catLabel} worn by the model using the exact fabric swatch pattern, weave texture, and colors shown in the uploaded Fabric Reference image. Preserve the fabric scale and print faithfully with natural folds and seams.`
+        `GARMENT & FABRIC: Tailor a realistic ${catLabel} worn by the model, made entirely from the fabric shown in the uploaded Fabric Reference image. ${reproduce} the fabric exactly: the same colors and shade (no hue, saturation or brightness shift), the same pattern or print with the same scale, repeat and orientation, and the same weave texture and sheen. Do not recolor, restyle or simplify the fabric. Cut and sew it with natural seams, folds and drape.`
       );
     } else {
       lines.push(
-        `GARMENT FIDELITY: Dress the model in the exact ${catLabel} shown in the uploaded Garment Reference image, accurately preserving its color, pattern, graphic details, collar/cut, and silhouette with realistic fabric drape.`
+        `GARMENT FIDELITY: Dress the model in the exact ${catLabel} shown in the uploaded Garment Reference image. ${reproduce} it 1:1, as if photographing the same physical item: identical colors and shade (no hue, saturation or brightness shift); identical print, pattern, graphic, logo and text with the same placement, scale, orientation and spelling; identical fabric texture and sheen; identical construction — collar/neckline, sleeve length, cuffs, buttons, zips, pockets, seams, hem length and silhouette. Do not redesign, recolor, simplify, mirror or add anything to the garment. The reference photo may also show a hanger, mannequin, person, tag or background: transfer only the garment itself. Let it drape on the body with realistic folds, tension and shadows.`
       );
     }
   } else {
-    lines.push(`GARMENT: Dress the model in a tailored ${catLabel} matching the description below.`);
+    lines.push(`GARMENT: Dress the model in a tailored ${catLabel} matching the description${hasUserText ? " in the USER REQUEST" : ""}.`);
   }
 
   if (hasModelImage) {
     lines.push(
       `MODEL REFERENCE (IDM-VTON Concept): Replace only the target garment region on the person shown in the uploaded Model Reference image while preserving their exact identity, face, hair, hands, lower garments, shoes, and unmasked body proportions unchanged.${modelDesc ? ` Additional appearance guidance: ${modelDesc}.` : ""}`
     );
-  } else {
-    const modelClause = modelDesc.trim() || "adult fashion studio model with natural proportions and realistic skin texture";
-    lines.push(`MODEL: ${modelClause}.`);
   }
-
   if (hasBackgroundImage) {
     lines.push(
       `BACKGROUND: Place the model naturally inside the uploaded Background Reference environment with matching ambient lighting and realistic floor shadows.${backgroundDesc ? ` Scene notes: ${backgroundDesc}.` : ""}`
     );
-  } else {
-    const bgClause = backgroundDesc.trim() || `${bgName} photography backdrop with clean editorial studio lighting and soft grounded shadows`;
-    lines.push(`BACKGROUND & LIGHTING: ${bgClause}.`);
   }
-
-  lines.push(`POSTURE: ${poseText}.`);
   if (hasPoseGuide) {
     lines.push("Use the included 3D mannequin pose silhouette image strictly as a body posture and framing guide.");
   }
+
+  // Studio defaults: never allowed to contradict the user's own prompt.
+  if (hasUserText) {
+    lines.push("DEFAULTS — apply each line below only where the USER REQUEST does not already specify it:");
+  }
+  if (!hasModelImage) {
+    const modelClause = modelDesc.trim() || "adult fashion studio model with natural proportions and realistic skin texture";
+    lines.push(`MODEL: ${modelClause}.`);
+  }
+  if (!hasBackgroundImage) {
+    const bgClause = backgroundDesc.trim() || `${bgName} photography backdrop with clean editorial studio lighting and soft grounded shadows`;
+    lines.push(`BACKGROUND & LIGHTING: ${bgClause}.`);
+  }
+  lines.push(`POSTURE: ${poseText}.`);
   if (styleDesc.trim()) {
     lines.push(`STYLING & CAMERA: ${styleDesc.trim()}.`);
   }
-  if (userPrompt.trim()) {
-    lines.push(`ADDITIONAL USER DIRECTION: ${userPrompt.trim()}`);
-  }
-  lines.push("Ensure natural anatomy, clean garment edges, zero watermarks, and crisp studio photography quality.");
+  lines.push("Ensure natural anatomy and hands, clean garment edges, no watermarks or added text, and crisp professional photo quality.");
 
   return lines.join("\n");
 }
@@ -338,7 +361,7 @@ export async function callGeminiImageApi({
  */
 export async function callOpenAiImageApi({
   apiKey,
-  model = "gpt-image-1",
+  model = "gpt-image-2.6-sunburst",
   prompt,
   images = [],
   size = "1024x1536",
@@ -446,7 +469,7 @@ export async function generateSingleAiTryOn({
   if (provider === "openai") {
     return callOpenAiImageApi({
       apiKey,
-      model: model || "gpt-image-1",
+      model: model || "gpt-image-2.6-sunburst",
       prompt,
       images,
       size,

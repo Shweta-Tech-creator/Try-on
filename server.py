@@ -8,7 +8,7 @@ Drop-in replacement for `python3 -m http.server 8000` that also serves:
 
 Environment variables (set whichever provider you want to use server-side):
   GEMINI_API_KEY       - Google Gemini API key (default model: gemini-2.5-flash-image)
-  OPENAI_API_KEY       - OpenAI API key (default model: gpt-image-1)
+  OPENAI_API_KEY       - OpenAI API key (default model: gpt-image-2.6-sunburst; gpt-image-1 was shut down 2026-10-23)
   AI_CUSTOM_ENDPOINT   - Optional custom HTTP endpoint accepting JSON try-on payloads
   PORT                 - Port to listen on (default: 8000)
 
@@ -36,8 +36,21 @@ def split_data_url(data_url: str):
     return m.group(1), m.group(2)
 
 
+def pick_model(body: dict, prefixes: tuple, env_name: str, default: str) -> str:
+    """Uses the client's model ID only if it belongs to this provider.
+
+    The browser's "Local Server Proxy" sends whatever is in its Model ID box (default
+    gemini-2.5-flash-image) even when the server routes to OpenAI, so a foreign ID must
+    fall back to the server default instead of being forwarded and rejected.
+    """
+    requested = (body.get("model") or "").strip()
+    if requested and requested.lower().startswith(prefixes):
+        return requested
+    return os.environ.get(env_name, default)
+
+
 def call_gemini(body: dict, api_key: str):
-    model = body.get("model") or os.environ.get("GEMINI_IMAGE_MODEL", "gemini-2.5-flash-image")
+    model = pick_model(body, ("gemini",), "GEMINI_IMAGE_MODEL", "gemini-2.5-flash-image")
     parts = [{"text": body["prompt"]}]
     refs = [
         ("Garment / Fabric Reference:", body.get("garmentImageDataUrl")),
@@ -98,7 +111,7 @@ def encode_multipart(fields: dict, files: list):
 
 
 def call_openai(body: dict, api_key: str):
-    model = body.get("model") or os.environ.get("OPENAI_IMAGE_MODEL", "gpt-image-1")
+    model = pick_model(body, ("gpt-image", "chatgpt-image", "dall-e"), "OPENAI_IMAGE_MODEL", "gpt-image-2.6-sunburst")
     size = body.get("size") or "1024x1536"
     refs = [
         body.get("garmentImageDataUrl"),

@@ -26,7 +26,7 @@ import {
   createWeaveNormalTexture,
   resolveAvatarHides,
   shouldTuckBottomUnderTop,
-} from "./garmentTemplates.js?v=20261209a";
+} from "./garmentTemplates.js?v=20261213a";
 import { createMannequinHairGroup } from "./mannequinHair.js?v=20261202x";
 import { applyPoseToObjectTree } from "./poseRig.js?v=20261207e";
 
@@ -554,7 +554,9 @@ export class TryOnEngine {
 
     const tex = new THREE.CanvasTexture(customTex.canvas);
     tex.colorSpace = THREE.SRGBColorSpace;
-    tex.anisotropy = 4;
+    // Max anisotropic filtering keeps prints, logos and stripes sharp where the cloth
+    // turns away from the camera (torso sides, sleeves) instead of blurring at 4x.
+    tex.anisotropy = Math.max(4, this.renderer?.capabilities?.getMaxAnisotropy?.() || 4);
     if (mode === "fabric") {
       tex.wrapS = THREE.RepeatWrapping;
       tex.wrapT = THREE.RepeatWrapping;

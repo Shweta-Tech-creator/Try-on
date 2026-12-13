@@ -404,6 +404,9 @@ class MeshBuilder {
     this.uvPhoto = [];
     this.uvFabric = [];
     this.regions = []; // 0 = torso/main front, 1 = sleeve, 2 = collar/hood
+    // Continuous arc length (metres) around closed rings, -1 when unknown; lets sleeves be
+    // unrolled like real fabric in "smart" photo mapping instead of planar-projected.
+    this.arcSmart = [];
     this.shades = [];
     this.seamBlend = [];
     this.stitch = []; // vec4: [partType, seamDistCm, arcMeters, foldWave]
@@ -425,6 +428,7 @@ class MeshBuilder {
           this.pos.push(pt.x, pt.y, pt.z);
           this.uvPhoto.push(pt.uPhoto ?? 0.25, pt.vPhoto ?? 0.5);
           this.uvFabric.push((pt.uFab ?? c / (cols - 1)) / fabricTileMeters, (pt.vFab ?? r / (numRows - 1)) / fabricTileMeters);
+          this.arcSmart.push(-1);
           this.regions.push(regionId);
           this.shades.push(pt.shade ?? 1.0);
           this.seamBlend.push(pt.seamBlend ?? 0);
@@ -462,6 +466,9 @@ class MeshBuilder {
           const pt = rows[r][colList[ci]];
           this.pos.push(pt.x, pt.y, pt.z);
           this.uvPhoto.push(isFront ? 0.25 : 0.75, pt.vPhoto);
+          // Back sub-grid spans ring steps q..3q, front spans 3q..N+q: t = steps from the +X seam
+          const tSteps = isFront ? 2 * q + ci : ci;
+          this.arcSmart.push(pt.circumference ? (tSteps / cols) * pt.circumference : -1);
           this.regions.push(regionId);
           this.shades.push(pt.shade ?? 1.0);
           this.seamBlend.push(pt.seamBlend ?? 0);
@@ -534,6 +541,16 @@ class MeshBuilder {
     const tSpanX = Math.max(1e-4, tMaxX - tMinX);
     const tSpanY = Math.max(1e-4, tMaxY - tMinY);
 
+    // Sleeves: unroll around the arm at the torso's texel density (shrunk only if the widest
+    // sleeve would overflow the back swatch). A planar X/Y projection smeared one texel column
+    // across the sleeve's side faces, producing horizontal streaks in side views.
+    let maxSleeveArc = 0;
+    for (let i = 0; i < vertCount; i++) {
+      const arc = this.arcSmart[i];
+      if (regions[i] === 1 && arc > maxSleeveArc) maxSleeveArc = arc;
+    }
+    const sleeveUPerMeter = maxSleeveArc > 0 ? Math.min(0.47 / tSpanX, 0.46 / maxSleeveArc) : 0;
+
     for (let i = 0; i < vertCount; i++) {
       const x = positions[i * 3];
       const y = positions[i * 3 + 1];
@@ -553,6 +570,9 @@ class MeshBuilder {
         const tv = clamp((y - tMinY) / tSpanY, 0.0, 1.0);
         uvSmart[i * 2] = (isFront ? 0.015 : 0.515) + tu * 0.47;
         uvSmart[i * 2 + 1] = 0.02 + tv * 0.96;
+      } else if (regions[i] === 1 && sleeveUPerMeter > 0 && this.arcSmart[i] >= 0) {
+        uvSmart[i * 2] = 0.515 + this.arcSmart[i] * sleeveUPerMeter;
+        uvSmart[i * 2 + 1] = vNorm;
       } else {
         uvSmart[i * 2] = 0.51 + uNorm * 0.48;
         uvSmart[i * 2 + 1] = vNorm;

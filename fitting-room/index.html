@@ -134,7 +134,7 @@
               <label class="toggle-check"><input type="checkbox" id="optRemoveBg" checked> Remove Background</label>
               <label class="toggle-check"><input type="checkbox" id="optInnerCutouts"> Clean Inner Gaps</label>
               <label class="toggle-check"><input type="checkbox" id="optAutoCrop" checked> Auto-Crop PNG</label>
-              <label class="toggle-check"><input type="checkbox" id="optAutoEnhance" checked> Color-Safe Contrast</label>
+              <label class="toggle-check"><input type="checkbox" id="optAutoEnhance"> Color-Safe Contrast</label>
             </div>
             <div class="sliders-grid">
               <div class="field">
@@ -150,8 +150,8 @@
                 <input type="range" id="contrastSlider" min="-40" max="40" value="0">
               </div>
               <div class="field">
-                <label for="sharpenSlider">Crispness <span id="sharpenVal">10</span></label>
-                <input type="range" id="sharpenSlider" min="0" max="100" value="10">
+                <label for="sharpenSlider">Crispness <span id="sharpenVal">0</span></label>
+                <input type="range" id="sharpenSlider" min="0" max="100" value="0">
               </div>
               <div class="field field-span-2">
                 <label for="topCropSlider">Trim Top / Hanger <span id="topCropVal">0%</span></label>
@@ -300,8 +300,8 @@
         </div>
 
         <div class="field" style="margin-bottom: 8px;">
-          <label for="aiUserPromptInput">Tell AI who should wear it, how to enhance, and scene details</label>
-          <textarea class="textarea hero-prompt-area" id="aiUserPromptInput" placeholder="e.g., Enhance this shirt and dress a confident woman in tailored black jeans on a bright minimalist studio background, front editorial portrait"></textarea>
+          <label for="aiUserPromptInput">Tell AI who should wear it, the pose, and the scene (your prompt overrides all defaults)</label>
+          <textarea class="textarea hero-prompt-area" id="aiUserPromptInput" placeholder="e.g., A confident woman wearing this shirt with tailored black jeans, walking on a sunny city street, full-body editorial shot"></textarea>
         </div>
 
         <div class="preset-chips-row">
@@ -458,11 +458,14 @@
               </div>
             </div>
 
+            <label class="toggle-check" style="margin-bottom: 8px;" title="Send your original, untouched garment photo to the AI (best colour, print and logo accuracy). Untick to send the background-removed cut-out instead.">
+              <input type="checkbox" id="aiIdmUseRawGarmentChk" checked> Send original garment photo (max accuracy)
+            </label>
+
             <div class="idm-subbox" id="aiIdmControls">
               <div class="idm-toggle-row">
                 <label class="toggle-check"><input type="checkbox" id="aiIdmAutoMaskChk" checked> Auto-Mask</label>
                 <label class="toggle-check"><input type="checkbox" id="aiIdmAutoCropChk"> Auto-Crop 3:4</label>
-                <label class="toggle-check"><input type="checkbox" id="aiIdmUseRawGarmentChk" checked> Raw Garment Photo</label>
               </div>
               <div class="sliders-grid" style="margin-top: 8px;">
                 <div class="field" style="margin-bottom: 0;">
@@ -646,6 +649,6 @@
     </div>
   </div>
 
-  <script type="module" src="studio.js?v=20261209a"></script>
+  <script type="module" src="studio.js?v=20261213a"></script>
 </body>
 </html>

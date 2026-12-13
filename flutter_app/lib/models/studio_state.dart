@@ -210,7 +210,7 @@ class StudioCatalog {
     AiProviderOption(id: 'idm_vton', name: 'IDM-VTON (Hugging Face)', needsClientKey: false, defaultModel: 'yisol/IDM-VTON'),
     AiProviderOption(id: 'idm_vton_replicate', name: 'IDM-VTON (Replicate)', needsClientKey: false, defaultModel: 'cuuupid/idm-vton'),
     AiProviderOption(id: 'gemini', name: 'Google Gemini Image', needsClientKey: true, defaultModel: 'gemini-2.5-flash-image'),
-    AiProviderOption(id: 'openai', name: 'OpenAI Image Edits', needsClientKey: true, defaultModel: 'gpt-image-1'),
+    AiProviderOption(id: 'openai', name: 'OpenAI Image Edits', needsClientKey: true, defaultModel: 'gpt-image-2.6-sunburst'),
     AiProviderOption(id: 'custom', name: 'Custom REST Endpoint', needsClientKey: false),
   ];
 
@@ -252,11 +252,12 @@ class EnhanceSettings {
     this.removeBackground = true,
     this.removeInnerCutouts = false,
     this.autoCrop = true,
-    this.autoEnhance = true,
+    // Pixel-faithful defaults: keep the uploaded photo's exact colours.
+    this.autoEnhance = false,
     this.bgTolerance = 30,
     this.brightness = 0,
     this.contrast = 0,
-    this.sharpen = 10,
+    this.sharpen = 0,
     this.topCropRatio = 0,
   });
 
@@ -574,6 +575,10 @@ AiPromptDirectives parsePromptDirectives(
 }
 
 /// Builds a comprehensive multimodal AI virtual try-on prompt matching src/aiTryOn.js.
+///
+/// Priority: the user's prompt first (overrides every default), then 1:1 garment
+/// fidelity, then hard references, then studio defaults used only where the user
+/// prompt is silent.
 String buildAiPrompt({
   UploadKind uploadKind = UploadKind.clothing,
   String category = 'tshirt',
@@ -589,54 +594,68 @@ String buildAiPrompt({
   final catLabel = StudioCatalog.categoryById(category).label;
   final bgName = StudioCatalog.backgroundById(backgroundId).name;
   final poseText = StudioCatalog.poseById(poseId).aiInstruction;
+  final userText = userPrompt.trim();
+  final hasUserText = userText.isNotEmpty;
+  // The user may deliberately ask for a garment change; otherwise it is copied 1:1.
+  final reproduce = hasUserText
+      ? 'Unless the USER REQUEST explicitly asks to change the garment itself, reproduce'
+      : 'Reproduce';
 
   final lines = <String>[
-    'Create a photorealistic, high-resolution fashion e-commerce product photograph.',
+    'Create a photorealistic, high-resolution fashion photograph of a real person wearing the garment from the reference image.',
   ];
+
+  if (hasUserText) {
+    lines.add(
+      'USER REQUEST (highest priority — follow it exactly; it overrides every default listed further below): $userText',
+    );
+  }
 
   if (hasGarmentImage) {
     if (uploadKind == UploadKind.fabric) {
       lines.add(
-        'GARMENT & FABRIC: Tailor a realistic $catLabel worn by the model using the exact fabric swatch pattern, weave texture, and colors shown in the uploaded Fabric Reference image. Preserve the fabric scale and print faithfully with natural folds and seams.',
+        'GARMENT & FABRIC: Tailor a realistic $catLabel worn by the model, made entirely from the fabric shown in the uploaded Fabric Reference image. $reproduce the fabric exactly: the same colors and shade (no hue, saturation or brightness shift), the same pattern or print with the same scale, repeat and orientation, and the same weave texture and sheen. Do not recolor, restyle or simplify the fabric. Cut and sew it with natural seams, folds and drape.',
       );
     } else {
       lines.add(
-        'GARMENT FIDELITY: Dress the model in the exact $catLabel shown in the uploaded Garment Reference image, accurately preserving its color, pattern, graphic details, collar/cut, and silhouette with realistic fabric drape.',
+        'GARMENT FIDELITY: Dress the model in the exact $catLabel shown in the uploaded Garment Reference image. $reproduce it 1:1, as if photographing the same physical item: identical colors and shade (no hue, saturation or brightness shift); identical print, pattern, graphic, logo and text with the same placement, scale, orientation and spelling; identical fabric texture and sheen; identical construction — collar/neckline, sleeve length, cuffs, buttons, zips, pockets, seams, hem length and silhouette. Do not redesign, recolor, simplify, mirror or add anything to the garment. The reference photo may also show a hanger, mannequin, person, tag or background: transfer only the garment itself. Let it drape on the body with realistic folds, tension and shadows.',
       );
     }
   } else {
-    lines.add('GARMENT: Dress the model in a tailored $catLabel matching the description below.');
+    lines.add('GARMENT: Dress the model in a tailored $catLabel matching the description${hasUserText ? ' in the USER REQUEST' : ''}.');
   }
 
   if (hasModelImage) {
     lines.add(
       'MODEL REFERENCE (IDM-VTON Concept): Replace only the target garment region on the person shown in the uploaded Model Reference image while preserving their exact identity, face, hair, hands, lower garments, shoes, and unmasked body proportions unchanged.${modelDesc.isNotEmpty ? ' Additional appearance guidance: $modelDesc.' : ''}',
     );
-  } else {
+  }
+  if (hasBackgroundImage) {
+    lines.add(
+      'BACKGROUND: Place the model naturally inside the uploaded Background Reference environment with matching ambient lighting and realistic floor shadows.',
+    );
+  }
+  if (hasPoseGuide) {
+    lines.add('Use the included 3D mannequin pose silhouette image strictly as a body posture and framing guide.');
+  }
+
+  // Studio defaults: never allowed to contradict the user's own prompt.
+  if (hasUserText) {
+    lines.add('DEFAULTS — apply each line below only where the USER REQUEST does not already specify it:');
+  }
+  if (!hasModelImage) {
     final modelClause = modelDesc.trim().isNotEmpty
         ? modelDesc.trim()
         : 'adult fashion studio model with natural proportions and realistic skin texture';
     lines.add('MODEL: $modelClause.');
   }
-
-  if (hasBackgroundImage) {
-    lines.add(
-      'BACKGROUND: Place the model naturally inside the uploaded Background Reference environment with matching ambient lighting and realistic floor shadows.',
-    );
-  } else {
+  if (!hasBackgroundImage) {
     lines.add(
       'BACKGROUND & LIGHTING: $bgName photography backdrop with clean editorial studio lighting and soft grounded shadows.',
     );
   }
-
   lines.add('POSTURE: $poseText.');
-  if (hasPoseGuide) {
-    lines.add('Use the included 3D mannequin pose silhouette image strictly as a body posture and framing guide.');
-  }
-  if (userPrompt.trim().isNotEmpty) {
-    lines.add('ADDITIONAL USER DIRECTION: ${userPrompt.trim()}');
-  }
-  lines.add('Ensure natural anatomy, clean garment edges, zero watermarks, and crisp studio photography quality.');
+  lines.add('Ensure natural anatomy and hands, clean garment edges, no watermarks or added text, and crisp professional photo quality.');
 
   return lines.join('\n');
 }

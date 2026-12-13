@@ -397,3 +397,25 @@ test("Adaptive crop, sleeveless, V-neck, strapless, mini skirt cuts expose skin 
   assert.ok(carrierFrontTopY >= 1.385, `Cutout carrier mesh must reach collarbone height (>= 1.385) so alpha carves exact photo trim, got ${carrierFrontTopY}`);
   assert.ok(frontTorsoUvCnt > 100 && backTorsoUvCnt > 100 && maxUvBackErr === 0, `Symmetric torso uvSmart bounds failed: front=${frontTorsoUvCnt}, back=${backTorsoUvCnt}, oob=${maxUvBackErr}`);
 });
+
+test("Smart sleeve UVs unroll around the arm instead of smearing one texel column", () => {
+  for (const kind of ["tshirt", "shirt"]) {
+    const g = generateTemplateGeometryData(kind, { profile: { sleeveStyle: "short" } });
+    let uMin = Infinity;
+    let uMax = -Infinity;
+    let cnt = 0;
+    for (let i = 0; i < g.regions.length; i++) {
+      const x = g.positions[i * 3];
+      const y = g.positions[i * 3 + 1];
+      if (g.regions[i] !== 1 || x <= 0 || y < 1.26 || y > 1.3) continue;
+      const u = g.uvSmart[i * 2];
+      assert.ok(u >= 0.5 && u <= 1.0, `${kind} sleeve u=${u} left the back swatch`);
+      uMin = Math.min(uMin, u);
+      uMax = Math.max(uMax, u);
+      cnt++;
+    }
+    assert.ok(cnt > 50, `${kind}: expected sleeve vertices in band, got ${cnt}`);
+    // Planar X/Y projection squeezed a whole sleeve ring into ~0.09 of u
+    assert.ok(uMax - uMin > 0.25, `${kind}: sleeve ring spans only ${(uMax - uMin).toFixed(3)} of u`);
+  }
+});
