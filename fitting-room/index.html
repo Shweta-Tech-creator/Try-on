@@ -1,0 +1,651 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>Virtual Try-On Studio</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Bodoni+Moda:opsz,wght@6..96,500&family=Figtree:wght@400;500;600;700&display=swap">
+  <link rel="stylesheet" href="studio.css?v=20261209a">
+  <script type="importmap">
+  {
+    "imports": {
+      "three": "https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js",
+      "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/"
+    }
+  }
+  </script>
+</head>
+<body>
+  <header class="topbar">
+    <div class="topbar-inner">
+      <div class="brand">
+        <h1>Virtual Try-On Studio</h1>
+        <span class="brand-pill" id="studioModeBadge">Non-AI Model · 3D Mannequin</span>
+      </div>
+
+      <div class="mode-switch" role="group" aria-label="Try-On Mode">
+        <button type="button" id="studioModeNonAiBtn" aria-pressed="true">Non-AI Model</button>
+        <button type="button" id="studioModeAiBtn" aria-pressed="false">AI Prompt Model</button>
+      </div>
+
+      <nav class="topnav" aria-label="Studio navigation">
+        <a class="navlink" href="../index.html">Home</a>
+        <a class="navlink" href="../store-mockup/">Store Mockup</a>
+        <button class="btn-ghost" id="resetStudioBtn" type="button">Reset</button>
+      </nav>
+    </div>
+  </header>
+
+  <main class="studio-shell">
+    <!-- Left Workflow Controls -->
+    <div class="controls-col">
+      <!-- Step 1: Upload Product or Fabric -->
+      <section class="panel" aria-labelledby="step1Title">
+        <div class="step-head">
+          <h2 class="step-title" id="step1Title"><span class="step-num">1</span> Upload Product or Fabric</h2>
+          <span class="step-sub">Input Image</span>
+        </div>
+
+        <div class="seg" role="group" aria-label="Upload mode">
+          <button type="button" id="modeClothingBtn" aria-pressed="true">Clothing Photo</button>
+          <button type="button" id="modeFabricBtn" aria-pressed="false">Fabric Swatch</button>
+        </div>
+
+        <div class="dropzone" id="uploadDropzone">
+          <input type="file" id="uploadInput" accept="image/*" aria-label="Upload clothing or fabric image">
+          <strong>Drop clothing product photo or fabric swatch</strong>
+          <span>PNG, JPG, or WebP · automatically cleaned &amp; enhanced</span>
+        </div>
+
+        <div class="samples-row">
+          <span class="samples-label">Try sample:</span>
+          <button type="button" class="chip-sm" id="sampleTeeBtn">Black Tee</button>
+          <button type="button" class="chip-sm" id="sampleJeansBtn">Jeans</button>
+          <button type="button" class="chip-sm" id="sampleFabricBtn">Plaid Fabric</button>
+          <button type="button" class="chip-sm" id="sampleMotoBtn">Jacket</button>
+        </div>
+
+        <div id="uploadPreviewWrap" hidden>
+          <div class="preview-grid">
+            <figure class="preview-box">
+              <div class="preview-frame">
+                <img id="origPreviewImg" alt="Uploaded source preview">
+              </div>
+              <figcaption><span>Original</span><span id="origDims"></span></figcaption>
+            </figure>
+            <figure class="preview-box">
+              <div class="preview-frame checker">
+                <img id="procPreviewImg" alt="Enhanced transparent preview">
+              </div>
+              <figcaption><span>Enhanced PNG</span><span id="procDims"></span></figcaption>
+            </figure>
+          </div>
+          <div class="preview-actions">
+            <span class="color-pill">
+              <i class="color-dot" id="domColorDot"></i>
+              Color: <b id="domColorHex">#000000</b>
+            </span>
+            <button type="button" class="chip-sm" id="downloadPngBtn">Download Enhanced PNG</button>
+          </div>
+        </div>
+      </section>
+
+      <!-- Step 2: Auto-Detect & Auto-Enhance -->
+      <section class="panel" aria-labelledby="step2Title">
+        <div class="step-head">
+          <h2 class="step-title" id="step2Title"><span class="step-num">2</span> Auto-Detect &amp; Enhance</h2>
+          <span class="step-sub">Automatic</span>
+        </div>
+
+        <div id="clothingCategoryPanel">
+          <div class="detect-box" id="detectReasonBox">
+            <span class="detect-badge low" id="detectBadge">Ready</span>
+            <span id="detectReasonText">Upload any product photo — the system automatically identifies T-shirt, Shirt, Jacket, Dress, or Pants and enhances lighting/edges.</span>
+          </div>
+          <div class="field">
+            <label for="categorySelect">Detected Product Type <span>Change if needed</span></label>
+            <select class="select" id="categorySelect"></select>
+          </div>
+        </div>
+
+        <div id="fabricTargetPanel" hidden>
+          <div class="detect-box">
+            <span class="detect-badge medium">Fabric Swatch</span>
+            <span>Choose what garment to tailor from your uploaded fabric swatch.</span>
+          </div>
+          <div class="field">
+            <label for="fabricGarmentSelect">Garment to Tailor from Fabric</label>
+            <select class="select" id="fabricGarmentSelect"></select>
+          </div>
+        </div>
+
+        <div class="auto-pill-bar">
+          <span class="auto-pill">Background Removed</span>
+          <span class="auto-pill">Color-Safe Contrast</span>
+          <span class="auto-pill">Auto-Cropped</span>
+        </div>
+
+        <details class="adv-drawer">
+          <summary>Fine-Tune Enhancement (Optional) <button type="button" class="chip-sm" id="resetEnhanceBtn" onclick="event.stopPropagation()">Reset</button></summary>
+          <div class="adv-drawer-body">
+            <div class="toggles-grid">
+              <label class="toggle-check"><input type="checkbox" id="optRemoveBg" checked> Remove Background</label>
+              <label class="toggle-check"><input type="checkbox" id="optInnerCutouts"> Clean Inner Gaps</label>
+              <label class="toggle-check"><input type="checkbox" id="optAutoCrop" checked> Auto-Crop PNG</label>
+              <label class="toggle-check"><input type="checkbox" id="optAutoEnhance" checked> Color-Safe Contrast</label>
+            </div>
+            <div class="sliders-grid">
+              <div class="field">
+                <label for="bgTolSlider">BG Tolerance <span id="bgTolVal">30</span></label>
+                <input type="range" id="bgTolSlider" min="8" max="75" value="30">
+              </div>
+              <div class="field">
+                <label for="brightSlider">Brightness <span id="brightVal">0</span></label>
+                <input type="range" id="brightSlider" min="-40" max="40" value="0">
+              </div>
+              <div class="field">
+                <label for="contrastSlider">Contrast <span id="contrastVal">0</span></label>
+                <input type="range" id="contrastSlider" min="-40" max="40" value="0">
+              </div>
+              <div class="field">
+                <label for="sharpenSlider">Crispness <span id="sharpenVal">10</span></label>
+                <input type="range" id="sharpenSlider" min="0" max="100" value="10">
+              </div>
+              <div class="field field-span-2">
+                <label for="topCropSlider">Trim Top / Hanger <span id="topCropVal">0%</span></label>
+                <input type="range" id="topCropSlider" min="0" max="22" step="1" value="0">
+              </div>
+            </div>
+          </div>
+        </details>
+      </section>
+
+      <!-- NON-AI ONLY: Choose Mannequin / Model -->
+      <section class="panel" data-mode-only="non-ai" aria-labelledby="step3NonAiTitle">
+        <div class="step-head">
+          <h2 class="step-title" id="step3NonAiTitle"><span class="step-num">3</span> Choose Mannequin / Model</h2>
+          <span class="step-sub">Non-AI Model</span>
+        </div>
+
+        <div class="field">
+          <label>Model Gender</label>
+          <div class="finish-pills" id="mannequinHairs"></div>
+        </div>
+        <div class="field">
+          <label>Body Size</label>
+          <div class="size-cards" id="sizeCards"></div>
+        </div>
+        <div class="field" style="margin-bottom: 0;">
+          <label>Mannequin Surface Finish</label>
+          <div class="finish-pills" id="mannequinFinishes"></div>
+        </div>
+
+        <details class="adv-drawer">
+          <summary>Fine-Tune 3D Cut &amp; Fabric Mapping <span class="badge" id="detectedCutBadge" style="font-weight:500;">standard</span></summary>
+          <div class="adv-drawer-body">
+            <div class="slot-group" id="cutShapeControls" style="margin-top:0;padding-top:0;border-top:0;">
+              <div class="step-head" style="margin-bottom:6px;">
+                <strong style="font-size:12px;">Garment Cut &amp; Silhouette</strong>
+                <button type="button" class="chip-sm" id="resetCutBtn">Auto-Fit</button>
+              </div>
+              <div class="sliders-grid" id="upperCutFields">
+                <div class="field">
+                  <label for="hemStyleSelect">Top Length</label>
+                  <select class="select" id="hemStyleSelect">
+                    <option value="auto" selected>Auto (Match Photo)</option>
+                    <option value="micro_crop">Micro Crop / Bralette</option>
+                    <option value="crop">Crop Top (Midriff)</option>
+                    <option value="waist">Waist Length</option>
+                    <option value="regular">Regular Hip Length</option>
+                    <option value="long">Longline / Tunic</option>
+                  </select>
+                </div>
+                <div class="field">
+                  <label for="sleeveStyleSelect">Sleeves</label>
+                  <select class="select" id="sleeveStyleSelect">
+                    <option value="auto" selected>Auto (Match Photo)</option>
+                    <option value="sleeveless">Sleeveless / Tank</option>
+                    <option value="cap">Cap Sleeve</option>
+                    <option value="short">Short Sleeve</option>
+                    <option value="three_quarter">3/4 Sleeve</option>
+                    <option value="long">Long Sleeve</option>
+                  </select>
+                </div>
+                <div class="field">
+                  <label for="neckStyleSelect">Neckline</label>
+                  <select class="select" id="neckStyleSelect">
+                    <option value="auto" selected>Auto (Match Photo)</option>
+                    <option value="crew">Crewneck</option>
+                    <option value="scoop">Scoop / U-Neck</option>
+                    <option value="vneck">V-Neck</option>
+                    <option value="square">Square Neck</option>
+                    <option value="halter">Halter Neck</option>
+                    <option value="strapless">Strapless / Tube</option>
+                    <option value="collar">Shirt Collar</option>
+                    <option value="hoodie">Hooded</option>
+                  </select>
+                </div>
+                <div class="field">
+                  <label for="fitStyleSelect">Body Ease</label>
+                  <select class="select" id="fitStyleSelect">
+                    <option value="auto" selected>Auto (Match Photo)</option>
+                    <option value="fitted">Fitted / Bodycon</option>
+                    <option value="regular">Tailored Regular</option>
+                    <option value="relaxed">Boxy / Relaxed</option>
+                  </select>
+                </div>
+              </div>
+              <div class="field" id="bottomLengthWrap" hidden>
+                <label for="bottomLengthSelect">Skirt / Dress / Shorts Length</label>
+                <select class="select" id="bottomLengthSelect">
+                  <option value="auto" selected>Auto (Match Photo)</option>
+                  <option value="mini">Mini / Short</option>
+                  <option value="knee">Knee Length</option>
+                  <option value="midi">Midi Length</option>
+                  <option value="maxi">Maxi / Full Length</option>
+                </select>
+              </div>
+            </div>
+
+            <div class="slot-group" id="texMappingControls" hidden>
+              <div class="field" id="photoMapStyleWrap">
+                <label for="photoMappingStyleSelect">Texture Mapping</label>
+                <select class="select" id="photoMappingStyleSelect">
+                  <option value="smart" selected>Smart Garment Fit (Clean Sleeves &amp; Collar)</option>
+                  <option value="full">Full Photo Silhouette Projection</option>
+                </select>
+              </div>
+              <div class="field">
+                <label for="fabricFinishSelect">Material Finish</label>
+                <select class="select" id="fabricFinishSelect"></select>
+              </div>
+              <div class="sliders-grid" id="photoMapSliders">
+                <div class="field">
+                  <label for="texZoomSlider">Photo Zoom <span id="texZoomVal">1.00×</span></label>
+                  <input type="range" id="texZoomSlider" min="0.7" max="1.6" step="0.05" value="1.0">
+                </div>
+                <div class="field">
+                  <label for="texYSlider">Vertical Shift <span id="texYVal">0.00</span></label>
+                  <input type="range" id="texYSlider" min="-0.5" max="0.5" step="0.05" value="0">
+                </div>
+              </div>
+              <div class="sliders-grid" id="fabricMapSliders" hidden>
+                <div class="field">
+                  <label for="fabricScaleSlider">Pattern Scale <span id="fabricScaleVal">2.6×</span></label>
+                  <input type="range" id="fabricScaleSlider" min="1.2" max="5.0" step="0.1" value="2.6">
+                </div>
+                <div class="field">
+                  <label for="fabricRotSlider">Grain Rotation <span id="fabricRotVal">0°</span></label>
+                  <input type="range" id="fabricRotSlider" min="0" max="180" step="5" value="0">
+                </div>
+              </div>
+              <label class="toggle-check" id="cutoutAlphaWrap" style="margin-top: 8px;">
+                <input type="checkbox" id="cutoutAlphaChk"> Preserve cutout edges (straps / open neckline)
+              </label>
+              <label class="toggle-check" id="mirrorBackWrap" style="margin-top: 8px;">
+                <input type="checkbox" id="mirrorBackChk"> Mirror front graphic onto back
+              </label>
+            </div>
+          </div>
+        </details>
+      </section>
+
+      <!-- AI MODE ONLY: Prompt & Model Description -->
+      <section class="panel" data-mode-only="ai" hidden aria-labelledby="aiPromptTitle">
+        <div class="step-head">
+          <h2 class="step-title" id="aiPromptTitle"><span class="step-num">3</span> Describe Model &amp; Styling (Prompt)</h2>
+          <span class="step-sub">AI Prompt</span>
+        </div>
+
+        <div class="field" style="margin-bottom: 8px;">
+          <label for="aiUserPromptInput">Tell AI who should wear it, how to enhance, and scene details</label>
+          <textarea class="textarea hero-prompt-area" id="aiUserPromptInput" placeholder="e.g., Enhance this shirt and dress a confident woman in tailored black jeans on a bright minimalist studio background, front editorial portrait"></textarea>
+        </div>
+
+        <div class="preset-chips-row">
+          <span class="samples-label">Quick fill:</span>
+          <button type="button" class="chip-sm" id="aiQuickWomanBtn">+ Worn by Woman</button>
+          <button type="button" class="chip-sm" id="aiQuickManBtn">+ Worn by Man</button>
+          <button type="button" class="chip-sm" id="aiPresetStudioBtn">Studio</button>
+          <button type="button" class="chip-sm" id="aiPresetStreetBtn">Street</button>
+          <button type="button" class="chip-sm" id="aiPresetLuxuryBtn">Editorial</button>
+        </div>
+
+        <details class="adv-drawer">
+          <summary>Optional Person, Scene &amp; Reference Photos</summary>
+          <div class="adv-drawer-body">
+            <div class="ref-upload-grid" style="margin-bottom: 10px;">
+              <div class="ref-card">
+                <strong style="font-size:12px;">Model Photo (Optional)</strong>
+                <div class="ref-thumb" id="aiModelThumbBox">Generated from prompt or IDM sample</div>
+                <input class="file-input" type="file" id="aiModelInput" accept="image/*">
+                <button type="button" class="chip-sm" id="aiClearModelBtn" hidden>Clear Model</button>
+              </div>
+              <div class="ref-card">
+                <strong style="font-size:12px;">Background Photo (Optional)</strong>
+                <div class="ref-thumb" id="aiBgThumbBox">Uses Background card or prompt</div>
+                <input class="file-input" type="file" id="aiBgInput" accept="image/*">
+                <button type="button" class="chip-sm" id="aiClearBgBtn" hidden>Clear Background</button>
+              </div>
+            </div>
+
+            <div class="preset-chips-row">
+              <span class="samples-label">Sample Human:</span>
+              <button type="button" class="chip-sm idm-human-sample" data-sample="00034_00.jpg">Model 1</button>
+              <button type="button" class="chip-sm idm-human-sample" data-sample="00035_00.jpg">Model 2</button>
+              <button type="button" class="chip-sm idm-human-sample" data-sample="00055_00.jpg">Model 3</button>
+            </div>
+
+            <div class="field">
+              <label for="aiModelDescInput">Subject / Model Details</label>
+              <input class="text-input" id="aiModelDescInput" type="text" placeholder="e.g., editorial fashion model, natural expression">
+            </div>
+            <div class="field">
+              <label for="aiBgDescInput">Environment / Lighting</label>
+              <input class="text-input" id="aiBgDescInput" type="text" placeholder="e.g., bright minimalist studio lighting">
+            </div>
+            <div class="field">
+              <label for="aiStyleDescInput">Camera &amp; Styling Notes</label>
+              <input class="text-input" id="aiStyleDescInput" type="text" placeholder="e.g., crisp 85mm studio fashion photography">
+            </div>
+
+            <div class="sliders-grid" id="aiFallbackOptions">
+              <div class="field">
+                <label for="aiFallbackGenderSelect">Fallback Model Gender</label>
+                <select class="select" id="aiFallbackGenderSelect">
+                  <option value="auto" selected>Auto (from Prompt)</option>
+                  <option value="female">Female Model</option>
+                  <option value="male">Male Model</option>
+                </select>
+              </div>
+              <div class="field">
+                <label for="aiFallbackBottomSelect">Fallback Bottom Styling</label>
+                <select class="select" id="aiFallbackBottomSelect">
+                  <option value="auto" selected>Auto (from Prompt)</option>
+                  <option value="tpl_jeans">Slim Jeans</option>
+                  <option value="tpl_shorts">Shorts</option>
+                  <option value="tpl_pants">Straight Trousers</option>
+                  <option value="tpl_flared_pants">Flared Pants</option>
+                  <option value="tpl_skirt">Skirt</option>
+                </select>
+              </div>
+            </div>
+
+            <label class="toggle-check" style="margin-top: 8px;">
+              <input type="checkbox" id="aiUsePoseGuideChk">
+              Use 3D mannequin posture silhouette as AI pose reference
+            </label>
+          </div>
+        </details>
+      </section>
+
+      <!-- Shared: Studio Background -->
+      <section class="panel" aria-labelledby="stepBgTitle">
+        <div class="step-head">
+          <h2 class="step-title" id="stepBgTitle"><span class="step-num" id="bgStepNum">4</span> Choose Background</h2>
+          <span class="step-sub">Studio Scene</span>
+        </div>
+        <div class="bg-grid" id="bgGrid"></div>
+        <div class="field" style="margin-top: 10px; margin-bottom: 0;">
+          <label for="customBgInput">Or Upload Custom Background</label>
+          <input class="file-input" type="file" id="customBgInput" accept="image/*">
+        </div>
+      </section>
+
+      <!-- Shared: Posture Selection (Single or Multiple) -->
+      <section class="panel" aria-labelledby="stepPoseTitle">
+        <div class="step-head">
+          <h2 class="step-title" id="stepPoseTitle"><span class="step-num" id="poseStepNum">5</span> Choose Posture (Single / Multiple)</h2>
+          <div style="display:flex;gap:6px;flex-wrap:wrap;">
+            <button type="button" class="chip-sm" id="posePreset1Btn" title="Single posture only">Single (1)</button>
+            <button type="button" class="chip-sm" id="posePreset3Btn">3 Poses</button>
+            <button type="button" class="chip-sm" id="posePresetAllBtn">All 5</button>
+          </div>
+        </div>
+        <div class="pose-list" id="poseList"></div>
+
+        <div class="slot-group" data-mode-only="ai" hidden>
+          <label class="toggle-check" style="margin-bottom:8px;">
+            <input type="checkbox" id="aiCustomPoseChk"> Add custom AI posture from text
+          </label>
+          <input class="text-input" id="aiCustomPoseInput" type="text" placeholder="e.g., seated on modern concrete block, relaxed leaning posture">
+        </div>
+      </section>
+
+      <!-- AI MODE ONLY: Engine, API Key & Mask Settings (Collapsed by default) -->
+      <section class="panel" data-mode-only="ai" hidden aria-labelledby="aiProviderTitle">
+        <details class="adv-drawer" id="aiEngineDetails" style="margin-top:0;border:0;background:transparent;">
+          <summary style="padding:0;">
+            <h2 class="step-title" id="aiProviderTitle"><span class="step-num">6</span> AI Engine &amp; Keys</h2>
+            <span class="detect-badge low" id="aiProviderStatus">Checking…</span>
+          </summary>
+          <div class="adv-drawer-body" style="padding:12px 0 0;border-top:0;">
+            <div class="field">
+              <label for="aiProviderSelect">AI Backend Provider</label>
+              <select class="select" id="aiProviderSelect">
+                <option value="proxy">Local Server Proxy (/api/ai-tryon via server.py)</option>
+                <option value="idm_vton">IDM-VTON (Hugging Face Space)</option>
+                <option value="idm_vton_replicate">IDM-VTON (Replicate cuuupid/idm-vton)</option>
+                <option value="gemini">Google Gemini Image API (Direct Browser)</option>
+                <option value="openai">OpenAI Image Edits API (Direct Browser)</option>
+                <option value="custom">Custom AI REST Endpoint</option>
+              </select>
+            </div>
+            <div class="field" id="aiModelIdWrap">
+              <label for="aiModelIdInput">Model / Space ID</label>
+              <input class="text-input" id="aiModelIdInput" type="text" value="gemini-2.5-flash-image">
+            </div>
+            <div class="field" id="aiApiKeyWrap" hidden>
+              <label for="aiApiKeyInput">API Key / Token <span id="aiApiKeyHint">Stored in sessionStorage only</span></label>
+              <input class="text-input" id="aiApiKeyInput" type="password" placeholder="Paste Gemini, OpenAI, or Hugging Face token">
+            </div>
+            <div class="field" id="aiEndpointWrap" hidden>
+              <label for="aiEndpointInput">Custom Endpoint URL</label>
+              <input class="text-input" id="aiEndpointInput" type="url" placeholder="https://your-ai-server.example/tryon">
+            </div>
+
+            <div id="aiBrushMaskWrap" class="idm-subbox" hidden>
+              <div class="step-head" style="margin-bottom: 6px;">
+                <b style="font-size:12.5px;">Manual Garment Mask Brush</b>
+                <button type="button" class="chip-sm" id="aiClearMaskBtn">Clear Mask</button>
+              </div>
+              <canvas id="aiBrushCanvas" width="384" height="512" class="brush-canvas"></canvas>
+              <div class="field" style="margin-top: 8px; margin-bottom: 4px;">
+                <label for="aiBrushSizeSlider">Brush Width <span id="aiBrushSizeVal">28 px</span></label>
+                <input type="range" id="aiBrushSizeSlider" min="10" max="64" step="2" value="28">
+              </div>
+            </div>
+
+            <div class="idm-subbox" id="aiIdmControls">
+              <div class="idm-toggle-row">
+                <label class="toggle-check"><input type="checkbox" id="aiIdmAutoMaskChk" checked> Auto-Mask</label>
+                <label class="toggle-check"><input type="checkbox" id="aiIdmAutoCropChk"> Auto-Crop 3:4</label>
+                <label class="toggle-check"><input type="checkbox" id="aiIdmUseRawGarmentChk" checked> Raw Garment Photo</label>
+              </div>
+              <div class="sliders-grid" style="margin-top: 8px;">
+                <div class="field" style="margin-bottom: 0;">
+                  <label for="aiIdmStepsSlider">Steps <span id="aiIdmStepsVal">30</span></label>
+                  <input type="range" id="aiIdmStepsSlider" min="20" max="40" step="1" value="30">
+                </div>
+                <div class="field" style="margin-bottom: 0;">
+                  <label for="aiIdmSeedInput">Seed</label>
+                  <div style="display:flex;gap:6px;">
+                    <input class="text-input" type="number" id="aiIdmSeedInput" value="42" min="0" max="2147483647">
+                    <button type="button" class="chip-sm" id="aiIdmRandSeedBtn">Random</button>
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            <p class="honest-note" id="aiProviderHelp">
+              Supports <code>HF_TOKEN</code>, <code>REPLICATE_API_TOKEN</code>, <code>GEMINI_API_KEY</code>, or <code>OPENAI_API_KEY</code>.
+            </p>
+          </div>
+        </details>
+      </section>
+    </div>
+
+    <!-- Right Stage & Results -->
+    <div class="stage-col">
+      <!-- Non-AI Live 3D Stage -->
+      <section class="panel stage-card" id="nonAiStageCard" data-mode-only="non-ai" aria-labelledby="stepStageNonAiTitle">
+        <div class="step-head" style="margin-bottom: 10px;">
+          <h2 class="step-title" id="stepStageNonAiTitle"><span class="step-num" id="nonAiStageStepNum">6</span> Model Try-On Preview</h2>
+          <span class="step-sub" id="liveCaption">Size S · Ready</span>
+        </div>
+
+        <div class="stage-wrap" id="stageWrap">
+          <canvas class="stage-bg-canvas" id="stageBgCanvas" aria-hidden="true"></canvas>
+          <div class="stage-3d-host" id="stage3dHost" aria-label="Interactive 3D virtual try-on preview"></div>
+
+          <div class="stage-hud-top">
+            <span class="hud-pill" id="stageStatus" hidden>Loading 3D…</span>
+            <span class="hud-pill" id="poseBadge">Pose: Front Standing</span>
+          </div>
+
+          <div class="stage-hud-bottom">
+            <div class="view-bar">
+              <button type="button" class="hud-btn" id="quickFrontBtn">Front</button>
+              <button type="button" class="hud-btn" id="quickSideBtn">Side</button>
+              <button type="button" class="hud-btn" id="quickBackBtn">Back</button>
+              <button type="button" class="hud-btn" id="quickWalkBtn">Walking</button>
+              <button type="button" class="hud-btn" id="quickHipBtn">Hand-on-Hip</button>
+            </div>
+            <button type="button" class="hud-btn" id="turntableBtn" aria-pressed="false">360° Turntable</button>
+          </div>
+        </div>
+
+        <div class="export-bar">
+          <div class="export-opts">
+            <select id="exportResSelect" aria-label="Output resolution">
+              <option value="900x1200">900 × 1200 (3:4)</option>
+              <option value="1080x1440" selected>1080 × 1440 (Studio HD)</option>
+              <option value="1200x1600">1200 × 1600 (Print)</option>
+            </select>
+            <select id="exportFmtSelect" aria-label="Output format">
+              <option value="image/png" selected>PNG</option>
+              <option value="image/jpeg">JPEG</option>
+            </select>
+            <button type="button" class="chip-sm" id="switchToAiIdmBtn" title="Switch to AI Prompt generation">Try AI Prompt Model →</button>
+          </div>
+          <button type="button" class="btn-primary" id="generateBtn">Convert to Wearing Images (3)</button>
+        </div>
+      </section>
+
+      <!-- AI Try-On Generation Stage -->
+      <section class="panel stage-card" id="aiStageCard" data-mode-only="ai" hidden aria-labelledby="aiStageTitle">
+        <div class="step-head" style="margin-bottom: 10px;">
+          <h2 class="step-title" id="aiStageTitle"><span class="step-num" id="aiStageStepNum">7</span> AI Prompt Image Generation</h2>
+          <span class="step-sub" id="aiStageSubtitle">ready</span>
+        </div>
+
+        <div class="ai-board-grid idm-4col" id="aiBoardGrid">
+          <div class="ai-slot-box">
+            <div class="ai-slot-head">
+              <small>Model</small>
+              <button type="button" class="chip-sm" id="aiQuickHumanUploadBtn">Upload</button>
+            </div>
+            <div class="ai-slot-preview" id="aiSlotModelPrev">Auto from prompt</div>
+            <div class="ai-slot-actions" id="aiQuickHumanActions">
+              <button type="button" class="chip-sm idm-human-sample" data-sample="00034_00.jpg">Model 1</button>
+              <button type="button" class="chip-sm idm-human-sample" data-sample="00035_00.jpg">Model 2</button>
+              <button type="button" class="chip-sm idm-human-sample" data-sample="00055_00.jpg">Model 3</button>
+            </div>
+          </div>
+          <div class="ai-slot-box">
+            <div class="ai-slot-head">
+              <small id="aiSlotGarmentLabel">Product</small>
+              <button type="button" class="chip-sm" id="aiQuickGarmentUploadBtn">Upload</button>
+            </div>
+            <div class="ai-slot-preview checker" id="aiSlotGarmentPrev">Upload product in Step 1</div>
+          </div>
+          <div class="ai-slot-box" id="aiMaskedSlotBox">
+            <div class="ai-slot-head">
+              <small>Mask Preview</small>
+            </div>
+            <div class="ai-slot-preview" id="aiSlotMaskedPrev">Auto-mask output</div>
+          </div>
+          <div class="ai-slot-box" id="aiOutputSlotBox">
+            <div class="ai-slot-head">
+              <small>Result</small>
+              <button type="button" class="chip-sm" id="aiQuickDownloadOutBtn" hidden>Download</button>
+            </div>
+            <div class="ai-slot-preview" id="aiSlotOutputPrev">Click Generate below</div>
+          </div>
+          <div class="ai-slot-box" id="aiBgSlotBox" hidden>
+            <div class="ai-slot-head"><small>Background</small></div>
+            <div class="ai-slot-preview" id="aiSlotBgPrev">White Studio preset</div>
+          </div>
+        </div>
+
+        <details class="adv-drawer" style="margin-bottom: 10px;">
+          <summary>Compiled AI Prompt Preview <span class="detect-badge high" id="aiPromptModeBadge" hidden>Custom</span></summary>
+          <div class="adv-drawer-body">
+            <div class="step-head" style="margin-bottom: 6px;">
+              <label for="aiLivePromptPreview" style="margin-bottom: 0;">Editable Prompt Sent to AI</label>
+              <button type="button" class="chip-sm" id="aiResetPromptBtn" hidden>Reset to Auto</button>
+            </div>
+            <textarea class="textarea ai-prompt-box" id="aiLivePromptPreview" rows="4" placeholder="Auto-generated from your prompt, background, and posture selections..."></textarea>
+            <p class="honest-note" id="aiPromptNote" style="margin-top: 6px;"></p>
+          </div>
+        </details>
+
+        <div class="alert-box info" id="aiFeedbackAlert" hidden></div>
+
+        <div class="export-bar">
+          <span class="step-sub" id="aiSelectedPosesSummary">3 postures selected</span>
+          <button type="button" class="btn-primary" id="aiGenerateBtn">Convert with AI Prompt (3)</button>
+        </div>
+      </section>
+
+      <!-- Shared Results Gallery -->
+      <section class="panel" aria-labelledby="stepGenTitle">
+        <div class="step-head">
+          <h2 class="step-title" id="stepGenTitle"><span class="step-num" id="genStepNum">7</span> Generated Product Images</h2>
+          <div style="display:flex;gap:8px;align-items:center;">
+            <span class="step-sub" id="genCountLabel">0 generated</span>
+            <button type="button" class="chip-sm" id="downloadZipBtn" hidden>Download All (.zip)</button>
+          </div>
+        </div>
+        <div id="generatedContainer">
+          <div class="empty-state">
+            Choose posture(s) and click <b>Convert</b> to generate worn studio product shots.
+          </div>
+        </div>
+      </section>
+
+      <section class="panel" id="savedLooksPanel" aria-labelledby="savedTitle">
+        <div class="step-head">
+          <h2 class="step-title" id="savedTitle"><span class="step-num" id="savedStepNum">8</span> Saved Looks</h2>
+          <button type="button" class="chip-sm" id="clearSavedBtn" hidden>Clear Saved</button>
+        </div>
+        <div id="savedContainer">
+          <div class="empty-state">Save favorite shots here for side-by-side comparison or quick download.</div>
+        </div>
+      </section>
+    </div>
+  </main>
+
+  <!-- Fullscreen Preview Lightbox -->
+  <div class="modal" id="previewModal" hidden role="dialog" aria-modal="true" aria-labelledby="modalTitle">
+    <div class="modal-card">
+      <div class="modal-head">
+        <b id="modalTitle">Preview</b>
+        <div style="display:flex;gap:8px;">
+          <button type="button" class="chip-sm" id="modalToggleMaskBtn" hidden>View Mask</button>
+          <button type="button" class="chip-sm" id="modalDownloadBtn">Download</button>
+          <button type="button" class="chip-sm" id="modalCloseBtn">Close</button>
+        </div>
+      </div>
+      <div class="modal-body">
+        <img id="modalImg" alt="Generated product shot preview">
+        <pre id="modalPromptNote" hidden style="width:100%;margin-top:10px;white-space:pre-wrap;font-size:11.5px;color:#525661;"></pre>
+      </div>
+    </div>
+  </div>
+
+  <script type="module" src="studio.js?v=20261209a"></script>
+</body>
+</html>
